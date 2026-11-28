@@ -17,6 +17,10 @@ header{background:linear-gradient(120deg,#10253d,#1b527d);color:#fff;padding:23p
 .wrap{max-width:1240px;margin:0 auto;padding:0 14px}
 header h1{margin:0;font-size:22px;letter-spacing:.3px}
 header p{margin:4px 0 0;color:#d8e7f5}
+.home-link{display:inline-flex;align-items:center;gap:7px;margin-top:12px;padding:8px 12px;border:1px solid rgba(255,255,255,.42);border-radius:8px;background:rgba(255,255,255,.12);color:#fff;font-size:12px;font-weight:700;text-decoration:none;transition:background .2s ease,transform .2s ease}
+.home-link:hover{background:rgba(255,255,255,.22);transform:translateY(-1px)}
+.home-link:focus-visible{outline:3px solid #ffd75a;outline-offset:3px}
+
 main{max-width:1240px;margin:19px auto;padding:0 14px}
 .panel{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:17px;margin-bottom:15px;box-shadow:var(--shadow)}
 h2{font-size:17px;margin:0 0 13px;color:var(--navy)}
@@ -104,6 +108,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:20px}
   <div class="wrap">
     <h1>GABSI KOTA TANJUNGBALAI</h1>
     <p>Score Sheet Digital — Duplicate Bridge</p>
+    <a class="home-link no-print" href="index.html" aria-label="Kembali ke beranda GABSI">← Kembali Keberanda</a>
   </div>
 </header>
 <main>
@@ -218,7 +223,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:20px}
 
   <section class="panel" aria-labelledby="mpTitle">
     <h2 id="mpTitle">Rekap Matchpoint Pasangan / Pair Matchpoint Summary</h2>
-    <p class="muted">Matchpoint dihitung otomatis per board apabila tersedia hasil board yang sama dari lebih dari satu meja. Perhitungan mengikuti Pasal 78A.</p>
+    <p class="muted">Matchpoint dihitung otomatis per board dari hasil board yang sama pada meja berbeda. MP Maksimum per hasil adalah 2 × (jumlah meja pembanding). Jika board baru tercatat pada satu meja, MP Maksimum ditampilkan 0 dan persentase menunggu hasil meja pembanding. Perhitungan mengikuti Pasal 78A.</p>
     <div class="table-wrap">
       <table style="min-width:620px">
         <thead><tr><th>Pasangan / Pair</th><th>Total Skor / Total Score</th><th>Matchpoint</th><th>MP Maks. / Max MP</th><th>Persentase / Percentage</th><th>Board</th></tr></thead>
@@ -532,34 +537,84 @@ function recordKey(record) {
 }
 
 function calculateBoardMatchpoints(sessionRecords) {
+  /*
+   * Matchpoint dihitung terhadap hasil board yang sama dari meja lain.
+   * Maksimum per hasil = 2 x (jumlah meja pembanding).
+   * Kunci board dibuat numerik agar "01" dan "1" terbaca sebagai board sama.
+   */
   const output = new Map();
   const grouped = new Map();
+
   sessionRecords.forEach((record) => {
-    const key = String(record.board);
-    if (!grouped.has(key)) grouped.set(key, []);
-    grouped.get(key).push(record);
+    const boardNumber = Number(record.board);
+    if (!Number.isFinite(boardNumber) || boardNumber < 1) return;
+
+    const boardKey = String(boardNumber);
+    if (!grouped.has(boardKey)) grouped.set(boardKey, []);
+    grouped.get(boardKey).push(record);
   });
 
-  grouped.forEach((boardRecords) => {
+  grouped.forEach((rawBoardRecords) => {
+    // Satu meja hanya boleh menyumbang satu hasil pada board yang sama.
+    const uniqueTables = new Map();
+    rawBoardRecords.forEach((record) => {
+      const tableKey = String(record.tableNo ?? '').trim();
+      if (!uniqueTables.has(tableKey)) uniqueTables.set(tableKey, record);
+    });
+
+    const boardRecords = Array.from(uniqueTables.values());
+    const comparisonCount = Math.max(0, boardRecords.length - 1);
+    const maxMP = 2 * comparisonCount;
+
     boardRecords.forEach((record) => {
+      const nsScore = Number(record.ns);
+      const ewScore = Number(record.ew);
       let nsMP = 0;
       let ewMP = 0;
-      boardRecords.forEach((opponent) => {
-        if (opponent === record) return;
-        if (record.ns > opponent.ns) nsMP += 2;
-        else if (record.ns === opponent.ns) nsMP += 1;
 
-        if (record.ew > opponent.ew) ewMP += 2;
-        else if (record.ew === opponent.ew) ewMP += 1;
-      });
+      if (Number.isFinite(nsScore) && Number.isFinite(ewScore)) {
+        boardRecords.forEach((opponent) => {
+          if (opponent === record) return;
+
+          const opponentNS = Number(opponent.ns);
+          const opponentEW = Number(opponent.ew);
+          if (!Number.isFinite(opponentNS) || !Number.isFinite(opponentEW)) return;
+
+          if (nsScore > opponentNS) nsMP += 2;
+          else if (nsScore === opponentNS) nsMP += 1;
+
+          if (ewScore > opponentEW) ewMP += 2;
+          else if (ewScore === opponentEW) ewMP += 1;
+        });
+      }
+
       output.set(recordKey(record), {
         nsMP,
         ewMP,
-        maxMP: 2 * Math.max(0, boardRecords.length - 1),
-        tablesOnBoard: boardRecords.length
+        maxMP,
+        tablesOnBoard: boardRecords.length,
+        comparisonCount,
+        isComparable: comparisonCount > 0
       });
     });
+
+    // Data dari tabel duplikat (jika ada) tetap diberi nilai eksplisit 0,
+    // sehingga kolom ringkasan tidak dibiarkan kosong.
+    rawBoardRecords.forEach((record) => {
+      const key = recordKey(record);
+      if (!output.has(key)) {
+        output.set(key, {
+          nsMP: 0,
+          ewMP: 0,
+          maxMP,
+          tablesOnBoard: boardRecords.length,
+          comparisonCount,
+          isComparable: comparisonCount > 0
+        });
+      }
+    });
   });
+
   return output;
 }
 
@@ -568,7 +623,7 @@ function renderRecords() {
   const metrics = calculateBoardMatchpoints(sessionRecords);
   const body = $('rows');
   $('recordCount').textContent = String(sessionRecords.length);
-  $('boardCount').textContent = String(new Set(sessionRecords.map((record) => record.board)).size);
+  $('boardCount').textContent = String(new Set(sessionRecords.map((record) => Number(record.board))).size);
 
   const context = getCurrentContext();
   $('printMeta').textContent = `Turnamen: ${context.eventName || '—'} | Tanggal: ${context.eventDate || '—'} | Sesi/Ronde: ${context.sessionName || '—'} | Metode: ${$('method').selectedOptions[0].textContent}`;
@@ -593,8 +648,8 @@ function renderRecords() {
         <td>${resultText}</td>
         <td>${formatScore(record.ns)}</td>
         <td>${formatScore(record.ew)}</td>
-        <td>${meta.nsMP}</td>
-        <td>${meta.ewMP}</td>
+        <td>${meta.nsMP ?? 0}</td>
+        <td>${meta.ewMP ?? 0}</td>
         <td class="hide-print-col"><button type="button" class="secondary small" data-edit="${recordIndex}">Edit</button> <button type="button" class="danger small" data-delete="${recordIndex}">Hapus</button></td>
       </tr>`;
     }).join('');
@@ -605,32 +660,73 @@ function renderRecords() {
 
 function renderPairSummary(sessionRecords, metrics) {
   const summary = new Map();
+
   function addPair(name, score, mp, maxMP) {
     const label = String(name || '').trim();
     if (!label) return;
-    if (!summary.has(label)) summary.set(label, { name: label, score: 0, mp: 0, maxMP: 0, boards: 0 });
-    const item = summary.get(label);
-    item.score += Number(score) || 0;
-    item.mp += Number(mp) || 0;
-    item.maxMP += Number(maxMP) || 0;
+
+    // Gabungkan variasi huruf besar/kecil atau spasi pada nama pasangan.
+    const pairKey = normalized(label).replace(/\s+/g, ' ');
+    if (!summary.has(pairKey)) {
+      summary.set(pairKey, {
+        name: label,
+        score: 0,
+        mp: 0,
+        maxMP: 0,
+        boards: 0,
+        comparableBoards: 0
+      });
+    }
+
+    const item = summary.get(pairKey);
+    const numericScore = Number(score);
+    const numericMP = Number(mp);
+    const numericMaxMP = Number(maxMP);
+
+    if (Number.isFinite(numericScore)) item.score += numericScore;
+    if (Number.isFinite(numericMP)) item.mp += numericMP;
+    if (Number.isFinite(numericMaxMP)) item.maxMP += numericMaxMP;
     item.boards += 1;
+    if (Number.isFinite(numericMaxMP) && numericMaxMP > 0) item.comparableBoards += 1;
   }
 
   sessionRecords.forEach((record) => {
     const meta = metrics.get(recordKey(record)) || { nsMP: 0, ewMP: 0, maxMP: 0 };
-    addPair(record.nsPair || `Meja ${record.tableNo} — Utara–Selatan / NS`, record.ns, meta.nsMP, meta.maxMP);
-    addPair(record.ewPair || `Meja ${record.tableNo} — Timur–Barat / EW`, record.ew, meta.ewMP, meta.maxMP);
+    addPair(
+      record.nsPair || `Meja ${record.tableNo} — Utara–Selatan / NS`,
+      record.ns,
+      meta.nsMP,
+      meta.maxMP
+    );
+    addPair(
+      record.ewPair || `Meja ${record.tableNo} — Timur–Barat / EW`,
+      record.ew,
+      meta.ewMP,
+      meta.maxMP
+    );
   });
 
   const items = Array.from(summary.values());
   const useMP = $('method').value === 'MP';
+
   items.sort((a, b) => useMP
-    ? ((b.maxMP ? b.mp / b.maxMP : 0) - (a.maxMP ? a.mp / a.maxMP : 0))
+    ? ((b.maxMP > 0 ? b.mp / b.maxMP : -1) - (a.maxMP > 0 ? a.mp / a.maxMP : -1))
     : (b.score - a.score));
 
   $('pairRows').innerHTML = items.length ? items.map((item) => {
-    const percentage = item.maxMP > 0 ? `${((item.mp / item.maxMP) * 100).toFixed(1)}%` : '—';
-    return `<tr><td>${escapeHTML(item.name)}</td><td>${formatScore(item.score)}</td><td>${item.mp}</td><td>${item.maxMP}</td><td>${percentage}</td><td>${item.boards}</td></tr>`;
+    const hasComparisons = item.maxMP > 0;
+    const percentage = hasComparisons
+      ? `${((item.mp / item.maxMP) * 100).toFixed(1)}%`
+      : 'Menunggu hasil meja pembanding';
+    const maxDisplay = hasComparisons ? String(item.maxMP) : '0';
+    return `<tr>
+      <td>${escapeHTML(item.name)}</td>
+      <td>${formatScore(item.score)}</td>
+      <td>${item.mp}</td>
+      <td>${maxDisplay}</td>
+      <td>${percentage}</td>
+      <td>${item.boards}</td>
+    </tr>`;
   }).join('') : '<tr><td colspan="6" class="empty">Masukkan hasil board untuk membuat rekap pasangan.</td></tr>';
 }
 
