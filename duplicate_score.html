@@ -234,21 +234,21 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:20px}
 
   <section class="panel no-print" aria-labelledby="impTitle">
     <h2 id="impTitle">Kalkulator IMP — Pertandingan Beregu</h2>
-    <p class="muted">Masukkan skor Utara–Selatan (NS) pada board yang sama dari dua ruangan. Perhitungan memakai selisih skor Ruang 1 dikurangi Ruang 2, dengan asumsi tim yang dihitung duduk Utara–Selatan (North–South / NS) di Ruang 1 dan Timur–Barat (East–West / EW) di Ruang 2.</p>
+    <p class="muted">Masukkan skor mentah Utara–Selatan (NS) pada board yang sama dari kedua ruangan. Kedua angka harus ditulis dari sudut pandang NS (gunakan angka positif atau negatif sesuai hasil NS yang tercatat), bukan skor EW pasangan/tim. Kalkulator menghitung Ruang 1 dikurangi Ruang 2. Asumsi tim yang dinilai duduk NS di Ruang 1 dan EW di Ruang 2.</p>
     <div class="grid">
-      <div class="field"><label for="room1">Skor Utara–Selatan / North–South (NS) — Ruang 1 / Room 1</label><input id="room1" type="number" step="10" placeholder="Contoh: 620"></div>
-      <div class="field"><label for="room2">Skor Utara–Selatan / North–South (NS) — Ruang 2 / Room 2</label><input id="room2" type="number" step="10" placeholder="Contoh: -600"></div>
+      <div class="field"><label for="room1">Skor Utara–Selatan / North–South (NS) — Ruang 1 / Room 1</label><input id="room1" type="number" step="5" placeholder="Contoh: 620"></div>
+      <div class="field"><label for="room2">Skor Utara–Selatan / North–South (NS) — Ruang 2 / Room 2</label><input id="room2" type="number" step="5" placeholder="Contoh: 600"></div>
       <div class="field"><label>Selisih skor</label><div class="result-card" style="padding:9px 10px"><div class="score" id="impDiff">—</div></div></div>
       <div class="field"><label>Hasil IMP</label><div class="result-card" style="padding:9px 10px"><div class="score" id="impValue">—</div></div></div>
     </div>
     <div id="impMessage" class="info">Isi kedua skor untuk menghitung IMP berdasarkan skala Pasal 78B.</div>
-    <div class="notice">Jika posisi tim terbalik (Timur–Barat / East–West (EW) di Ruang 1 dan Utara–Selatan / North–South (NS) di Ruang 2), sesuaikan tanda dan urutan skor sebelum membaca hasil. Skala IMP mengikuti tabel pada dokumen peraturan.</div>
+    <div class="notice"><b>Contoh input:</b> skor NS Ruang 1 = 620 dan skor NS Ruang 2 = 600. Selisih = 620 − 600 = +20 point, sehingga hasilnya <b>+1 IMP</b>. Jangan memasukkan −600 untuk Ruang 2 jika yang dicatat adalah skor NS +600. Hasil positif berarti menguntungkan tim pada asumsi posisi di atas; hasil negatif berarti merugikan tim tersebut. Jika posisi tim yang dinilai terbalik, tukar urutan kedua skor. Skala mengikuti Pasal 78B.</div>
   </section>
 
   <section class="panel no-print">
     <h2>Catatan Penggunaan dan Penilaian</h2>
     <p><b>Matchpoint:</b> pada board yang sama, peserta memperoleh 2 unit untuk setiap skor yang lebih rendah darinya, 1 unit untuk skor yang sama, dan 0 unit untuk skor yang lebih tinggi darinya.</p>
-    <p><b>IMP:</b> selisih skor dua ruangan dikonversi ke IMP menggunakan tabel Pasal 78B. Kalkulator IMP di halaman ini mengasumsikan posisi tim seperti keterangan di atas.</p>
+    <p><b>IMP:</b> masukkan skor NS dari kedua ruangan. Kalkulator menghitung skor NS Ruang 1 dikurangi skor NS Ruang 2 untuk tim yang duduk NS di Ruang 1 dan EW di Ruang 2. Konversi mengikuti tabel Pasal 78B.</p>
     <p><b>Total Point:</b> jumlah skor bersih seluruh board. Rekap pasangan menjumlahkan skor sesuai pihak pasangan bermain (NS atau EW) pada setiap hasil yang dicatat.</p>
     <p class="muted">Penyimpanan aplikasi ini bersifat lokal di browser. Data tidak otomatis tersinkron ke perangkat lain dan belum terhubung ke Supabase.</p>
   </section>
@@ -272,7 +272,10 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:20px}
       </div>
     </div>
     <div class="law-meta" id="lawMeta" aria-live="polite">Memuat dokumen peraturan…</div>
-    <div class="law-viewer-wrap">
+    <div class="law-viewer-wrap" id="lawViewerWrap">
+      <div id="lawCanvasViewer" hidden style="width:100%;height:100%;overflow:auto;background:#e9eef4;text-align:center;padding:12px;box-sizing:border-box">
+        <canvas id="lawCanvas" aria-label="Pratinjau halaman PDF pasal yang dipilih" style="display:block;max-width:100%;height:auto;margin:0 auto;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.18)"></canvas>
+      </div>
       <iframe id="lawFrame" title="Dokumen Laws of Duplicate Bridge 2017" loading="lazy"></iframe>
     </div>
     <p class="law-note">Catatan: nomor halaman yang dituju mengikuti nomor halaman tercetak pada dokumen. Tafsiran Bahasa Indonesia ini merupakan sarana pembelajaran; jika terdapat keraguan atau perbedaan penafsiran, rujuk Laws of Duplicate Bridge versi asli Bahasa Inggris.</p>
@@ -861,41 +864,76 @@ function clearCurrentSession() {
 }
 
 function getIMPFromDifference(difference) {
-  const absolute = Math.abs(Number(difference));
-  const match = IMP_SCALE.find(([minimum, maximum]) => absolute >= minimum && absolute <= maximum);
-  if (!match) return null;
-  return Math.sign(difference) * match[2];
+  const numericDifference = Number(difference);
+  if (!Number.isFinite(numericDifference)) return null;
+
+  const absoluteDifference = Math.abs(numericDifference);
+  const matchedBand = IMP_SCALE.find(([minimum, maximum]) =>
+    absoluteDifference >= minimum && absoluteDifference <= maximum
+  );
+
+  // Skala Pasal 78B memiliki rentang tertentu. Jangan menebak nilai
+  // untuk selisih yang tidak tercantum pada tabel sumber.
+  if (!matchedBand) return null;
+
+  if (matchedBand[2] === 0 || numericDifference === 0) return 0;
+  return numericDifference > 0 ? matchedBand[2] : -matchedBand[2];
 }
 
 function calculateIMPDisplay() {
   const raw1 = $('room1').value.trim();
   const raw2 = $('room2').value.trim();
+
   if (raw1 === '' || raw2 === '') {
     $('impDiff').textContent = '—';
     $('impValue').textContent = '—';
-    $('impMessage').textContent = 'Isi kedua skor untuk menghitung IMP berdasarkan skala Pasal 78B.';
+    $('impMessage').textContent =
+      'Isi skor NS untuk Ruang 1 dan Ruang 2. Contoh: 620 dan 600 menghasilkan +1 IMP.';
     return;
   }
+
   const score1 = Number(raw1);
   const score2 = Number(raw2);
-  if (!Number.isFinite(score1) || !Number.isFinite(score2) || !Number.isInteger(score1) || !Number.isInteger(score2)) {
-    $('impMessage').textContent = 'Skor harus berupa bilangan bulat.';
+
+  if (!Number.isFinite(score1) || !Number.isFinite(score2) ||
+      !Number.isInteger(score1) || !Number.isInteger(score2)) {
     $('impDiff').textContent = '—';
     $('impValue').textContent = '—';
+    $('impMessage').textContent = 'Skor harus berupa bilangan bulat.';
     return;
   }
+
+  if (score1 % 5 !== 0 || score2 % 5 !== 0) {
+    $('impDiff').textContent = '—';
+    $('impValue').textContent = '—';
+    $('impMessage').textContent =
+      'Skor Bridge harus berupa kelipatan 5. Periksa kembali angka yang dimasukkan.';
+    return;
+  }
+
+  // Kedua input adalah skor NS pada masing-masing ruangan.
+  // Tim yang dinilai: NS di Ruang 1 dan EW di Ruang 2.
+  // Karena skor EW di Ruang 2 adalah kebalikan skor NS lawan,
+  // selisih tim = skor NS Ruang 1 - skor NS Ruang 2.
   const difference = score1 - score2;
   const imp = getIMPFromDifference(difference);
+
   $('impDiff').textContent = formatScore(difference);
+
   if (imp === null) {
     $('impValue').textContent = '—';
-    $('impMessage').textContent = 'Selisih tidak termasuk rentang pada tabel. Pastikan skor yang dimasukkan benar; skor Duplicate Bridge umumnya menghasilkan selisih kelipatan 10.';
+    $('impMessage').textContent =
+      `Selisih ${Math.abs(difference)} point tidak tercantum pada rentang tabel IMP Pasal 78B. ` +
+      'Periksa kembali kedua skor; kalkulator tidak membulatkan atau menebak rentang yang tidak tercantum.';
     return;
   }
+
   $('impValue').textContent = formatScore(imp);
   $('impMessage').textContent = imp > 0
     ? `Tim pada asumsi posisi Ruang 1 memperoleh +${imp} IMP.`
-    : (imp < 0 ? `Tim pada asumsi posisi Ruang 1 memperoleh ${imp} IMP.` : 'Tidak ada selisih IMP.');
+    : (imp < 0
+      ? `Tim pada asumsi posisi Ruang 1 memperoleh ${imp} IMP.`
+      : 'Tidak ada selisih IMP (0 IMP).');
 }
 
 function csvCell(value) {
@@ -950,6 +988,13 @@ function initializeLawsViewer(){
   const meta = $('lawMeta');
   const openBtn = $('lawOpenBtn');
   const downloadBtn = $('lawDownloadBtn');
+  const canvasViewer = $('lawCanvasViewer');
+  const canvas = $('lawCanvas');
+  const canvasContext = canvas.getContext('2d');
+  let pdfDocument = null;
+  let renderTask = null;
+  let pdfJsReady = false;
+  let selectedPage = 1;
 
   function renderOptions(query=''){
     const q = query.trim().toLocaleLowerCase('id');
@@ -968,7 +1013,7 @@ function initializeLawsViewer(){
       select.appendChild(option);
     });
     if (filtered.some(item => String(item.n) === previous)) select.value = previous;
-    else if (filtered.length) select.value = String(filtered[0].n);
+    else if (filtered.length) select.selectedIndex = 0;
     if (!filtered.length) {
       const option = document.createElement('option');
       option.value = '';
@@ -978,14 +1023,63 @@ function initializeLawsViewer(){
     return filtered.length;
   }
 
+  async function renderSelectedPage(item){
+    if (!item) return;
+    selectedPage = item.page;
+    const target = `${lawPdfUrl}#page=${item.page}&view=FitH`;
+    // Selalu siapkan iframe sebagai jalur cadangan untuk browser yang mendukung PDF native.
+    frame.src = target;
+    if (pdfDocument && pdfJsReady) {
+      try {
+        if (renderTask) {
+          try { renderTask.cancel(); } catch (_) {}
+        }
+        const page = await pdfDocument.getPage(item.page);
+        const availableWidth = Math.max(280, canvasViewer.clientWidth - 28);
+        const baseViewport = page.getViewport({scale:1});
+        const scale = Math.min(2, Math.max(0.7, availableWidth / baseViewport.width));
+        const viewport = page.getViewport({scale});
+        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(viewport.width * pixelRatio);
+        canvas.height = Math.floor(viewport.height * pixelRatio);
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        renderTask = page.render({
+          canvasContext,
+          viewport,
+          transform: pixelRatio !== 1 ? [pixelRatio,0,0,pixelRatio,0,0] : null
+        });
+        await renderTask.promise;
+        canvasViewer.hidden = false;
+        frame.style.display = 'none';
+        meta.textContent = `Pratinjau Pasal ${item.n}: ${item.title} — halaman ${item.page} dari 152 halaman.`;
+        return;
+      } catch (error) {
+        if (error && error.name === 'RenderingCancelledException') return;
+        console.warn('Pratinjau PDF.js gagal, menggunakan penampil PDF browser:', error);
+      }
+    }
+    canvasViewer.hidden = true;
+    frame.style.display = 'block';
+    meta.textContent = `Menampilkan Pasal ${item.n}: ${item.title} — halaman ${item.page} dari 152 halaman.`;
+  }
+
   function goToSelectedLaw(){
     const item = lawArticles.find(x => String(x.n) === select.value);
     if (!item || !lawPdfUrl) return;
-    const target = `${lawPdfUrl}#page=${item.page}&view=FitH`;
-    frame.src = target;
-    // Tombol Buka PDF ditangani satu kali oleh addEventListener di bawah.
-    // Hindari memasang onclick sekaligus addEventListener karena dapat membuka dua tab.
-    meta.textContent = `Menampilkan Pasal ${item.n}: ${item.title} — halaman ${item.page} dari 152 halaman.`;
+    renderSelectedPage(item);
+  }
+
+  function loadPdfJs(){
+    return new Promise((resolve, reject) => {
+      if (window.pdfjsLib) return resolve(window.pdfjsLib);
+      const script = document.createElement('script');
+      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      script.async = true;
+      script.onload = () => window.pdfjsLib ? resolve(window.pdfjsLib) : reject(new Error('PDF.js tidak tersedia'));
+      script.onerror = () => reject(new Error('Library pratinjau PDF gagal dimuat'));
+      document.head.appendChild(script);
+    });
   }
 
   try {
@@ -996,6 +1090,25 @@ function initializeLawsViewer(){
     lawPdfUrl = URL.createObjectURL(pdfBlob);
     renderOptions();
     goToSelectedLaw();
+
+    // PDF.js merender halaman sebagai kanvas sehingga pratinjau tetap terlihat
+    // pada Android/WebView yang tidak menampilkan PDF di dalam iframe.
+    loadPdfJs().then(async pdfjs => {
+      pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      pdfDocument = await pdfjs.getDocument({data: bytes.slice()}).promise;
+      pdfJsReady = true;
+      const item = lawArticles.find(x => String(x.n) === select.value);
+      if (item) renderSelectedPage(item);
+    }).catch(error => {
+      console.warn('PDF.js tidak dapat dimuat; memakai penampil PDF bawaan browser.', error);
+      const item = lawArticles.find(x => String(x.n) === select.value);
+      if (item) {
+        canvasViewer.hidden = true;
+        frame.style.display = 'block';
+        frame.src = `${lawPdfUrl}#page=${item.page}&view=FitH`;
+      }
+    });
+
     search.addEventListener('input', () => {
       renderOptions(search.value);
       if (select.value) goToSelectedLaw();
@@ -1017,13 +1130,18 @@ function initializeLawsViewer(){
       a.download = 'The_Laws_of_Duplicate_Bridge_Tafsiran_Bahasa_Indonesia.pdf';
       document.body.appendChild(a); a.click(); a.remove();
     });
+    window.addEventListener('resize', () => {
+      if (pdfDocument && pdfJsReady) {
+        const item = lawArticles.find(x => String(x.n) === select.value);
+        if (item) renderSelectedPage(item);
+      }
+    });
     window.addEventListener('beforeunload', () => URL.revokeObjectURL(lawPdfUrl), {once:true});
   } catch (error) {
     meta.textContent = 'PDF tidak dapat dimuat pada browser ini. Silakan gunakan tombol unduh atau buka dengan browser lain.';
     console.error('Gagal memuat PDF Laws:', error);
   }
 }
-
 
 // Event listeners
 $('saveBtn').addEventListener('click', saveBoard);
